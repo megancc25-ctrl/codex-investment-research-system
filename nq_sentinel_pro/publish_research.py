@@ -137,6 +137,38 @@ def collect():
     for k, entry in blocked.items():
         entry.update(license="no_external_grant_confirmed", quality="direct_check_required",
                      observation_target=str(d) if "latest published" not in entry["require"] else "latest released by generated_utc")
+    # Derived spread only if the Board effective interval includes BOTH rate dates.
+    if "SOFR" in records and "IORB" in records:
+        sofr, iorb = records["SOFR"], records["IORB"]
+        if iorb["effective_from"] <= sofr["previous_date"] < sofr["observed"] <= iorb["observed"]:
+            records["SOFR_IORB_SPREAD"] = dict(
+                sofr, unit="bp", value=round(100*(sofr["value"]-iorb["value"]), 6),
+                previous=round(100*(sofr["previous"]-iorb["value"]), 6),
+                delta=sofr["delta_bp"], source=sofr["source"]+iorb["source"],
+                received_utc=sofr["received_utc"]+iorb["received_utc"],
+                quality="derived_by_PIOS_same_effective_interval", terms=[TERMS["nyfed"], TERMS["board"]])
+    blocked["WTI"].update(require="NYMEX CL same named front contract, daily settlement 14:30 ET, not delayed last",
+                          second="https://www.cmegroup.com/markets/energy/crude-oil/light-sweet-crude.settlements.html")
+    blocked["GOLD"].update(require="COMEX GC identified active contract official 13:30 ET settlement and prior",
+                           second="https://www.cmegroup.com/markets/metals/precious/gold.settlements.html")
+    blocked["DXY"]["require"] = "ICE US Dollar Index cash final print with timestamp, never DX futures"
+    blocked["USDJPY"]["require"] = "JPY=X vendor day boundary must be documented, no substitution with a different fixing"
+    extra = {
+        "SOX_NDX_EXCESS": ("https://indexes.nasdaq.com/Index/Overview/SOX", "SOX minus NDX one day returns in percentage points"),
+        "VIX_TERM_RATIO": ("https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX3M_History.csv", "same date VIX divided by VIX3M"),
+        "SOFR_IORB_SPREAD": (BOARD, "require IORB effective for each SOFR observation"),
+        "FX_CARRY_TRIPLE": (blocked["USDJPY"]["url"], "verify original FX, stock, bond and gold inputs"),
+        "FINRA_MARGIN_DEBT": ("https://www.finra.org/rules-guidance/key-topics/margin-accounts/margin-statistics", "latest released monthly debit balance and prior"),
+        "HYPERSCALER_CAPEX_OCF": ("https://www.sec.gov/edgar/search/", "latest released matched quarter MSFT GOOGL META AMZN cash flows")
+    }
+    for key, (url, rule) in extra.items():
+        if key not in records:
+            blocked[key] = dict(url=url, require=rule, license="check_before_use",
+                                quality="direct_check_required", observation_target="latest released by generated_utc")
+    for key, url in (("SPX", "https://cdn.cboe.com/api/global/us_indices/daily_prices/SPX_History.csv"),
+                     ("VIX", "https://finance.yahoo.com/quote/%5EVIX/history/")):
+        blocked[key].update(second=url, require="two final closes match at 2dp; verify prior independently")
+
     coverage = {}
     for name, members in GROUPS.items():
         missing = [k for k in members.split() if k not in records]
