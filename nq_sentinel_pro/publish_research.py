@@ -1,0 +1,160 @@
+"""Only publish allowlisted public research data. Never serialize private input."""
+import hashlib
+import json
+import math
+import os
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from xml.etree import ElementTree
+from zoneinfo import ZoneInfo
+
+import exchange_calendars as xc
+import requests
+
+from sentinel.freshness import check_close
+
+TREASURY = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml?data=daily_treasury_{}yield_curve&field_tdr_date_value_month={}"
+NY = "https://markets.newyorkfed.org/api/rates/secured/all/search.json?"
+BOARD = "https://www.federalreserve.gov/monetarypolicy/prates/PRATES.json"
+TERMS = {
+    "treasury": "https://www.law.cornell.edu/uscode/text/17/105",
+    "nyfed": "https://www.newyorkfed.org/privacy/termsofuse",
+    "board": "https://www.federalreserve.gov/disclaimer.htm",
+    "yahoo": "https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html",
+    "cboe": "https://www.cboe.com/terms/",
+    "nasdaq": "https://assets.ctfassets.net/mx0rke14e5yt/6HcbUEVbkBsdmwwe4ekxgV/67a77206836f5005e609ecec4e05103f/Nasdaq_Global_Index_Data_Policies_08032026_Updates.pdf",
+}
+NOTICE = ("Source: Federal Reserve Bank of New York. The SOFR, TGCR and BGCR data are subject to the Terms of Use posted at newyorkfed.org. "
+          "The New York Fed is not responsible for publication of the rates by PIOS, does not sanction or endorse any particular republication, and has no liability for your use. "
+          "PIOS is not affiliated with the New York Fed. The New York Fed does not sanction, endorse, or recommend any products or services offered by PIOS. "
+          "Redistribute with the same terms and notices. Changes in basis points calculated by PIOS.")
+GROUPS = {
+    "core": "NDX SOX SPX VIX BC_2YEAR BC_10YEAR BC_30YEAR TC_10YEAR BAMLH0A0HYM2 SOFR",
+    "CRS": "NDX SOX SPX TLT GOLD DXY USDJPY VIX VXN MOVE BC_10YEAR BC_30YEAR TC_10YEAR BAMLH0A0HYM2 BAMLC0A0CM SOFR TGCR BGCR IORB NFCI ANFCI",
+    "NQ": "NDX SOX QQQ SMH SOXX SPX VIX VXN BC_10YEAR BC_30YEAR TC_10YEAR DXY USDJPY GOLD WTI BAMLH0A0HYM2",
+    "FRIE": "NDX SOX SPX QQQ SMH SOXX SOX_NDX_EXCESS VIX VXN VIX_TERM_RATIO BC_10YEAR TC_10YEAR BAMLH0A0HYM2 BAMLC0A0CM BAMLH0A3HYC SOFR SOFR_IORB_SPREAD FX_CARRY_TRIPLE FINRA_MARGIN_DEBT HYPERSCALER_CAPEX_OCF",
+}
+
+
+def utc():
+    return datetime.now(timezone.utc)
+
+
+def read(url):
+    r = requests.get(url, timeout=15)
+    r.raise_for_status()
+    return r.content, utc().isoformat()
+
+
+def collect():
+    now = utc()
+    cal = xc.get_calendar("XNYS")
+    session = cal.date_to_session(now.date(), direction="previous")
+    if cal.session_close(session) > now:
+        session = cal.previous_session(session)
+    d = session.date()
+    check_close(str(d))
+    slot = (now - timedelta(hours=22, minutes=13)).date()
+    print("latest 22:13 UTC slot", slot, "session", d, "match", slot == d, "event", os.getenv("GITHUB_EVENT_NAME"))
+    records = {}
+    errors = {}
+
+    def add(key, provider, rows, urls, received, expected):
+        dates = sorted(rows)
+        a, b = dates[-2:]
+        v, p = float(rows[b]), float(rows[a])
+        if b != expected or not all(map(math.isfinite, (v, p))):
+            raise ValueError("unexpected date or nonfinite rate")
+        records[key] = dict(value=v, previous=p, observed=str(b), previous_date=str(a),
+                            delta=round(v-p, 8), delta_bp=round((v-p)*100, 6), unit="percent",
+                            source=urls, received_utc=received, terms=TERMS[provider],
+                            license="with_notice" if provider == "nyfed" else "US_government_fact",
+                            publication_time="unknown", quality="checked_source_date")
+
+    for prefix, keys in [("", ["BC_2YEAR", "BC_10YEAR", "BC_30YEAR"]), ("real_", ["TC_10YEAR"])]:
+        try:
+            rows, urls, times = {}, [], []
+            for month in [d, d.replace(day=1)-timedelta(days=1)]:
+                url = TREASURY.format(prefix, month.strftime("%Y%m"))
+                data, stamp = read(url)
+                urls.append(url)
+                times.append(stamp)
+                for element in ElementTree.fromstring(data).findall(".//{*}properties"):
+                    fields = {n.tag.split("}")[-1]: n.text for n in element}
+                    day = date.fromisoformat(fields["NEW_DATE"][:10])
+                    if day <= d:
+                        rows[day] = fields
+                if len(rows) >= 2:
+                    break
+            for key in keys:
+                add(key, "treasury", {t: row[key] for t, row in rows.items()}, urls, times, d)
+        except Exception as exc:
+            errors[prefix+"curve"] = str(exc)[:180]
+
+    try:
+        url = NY + f"startDate={d-timedelta(days=12)}&endDate={d}"
+        data, stamp = read(url)
+        rates = json.loads(data)["refRates"]
+        from pandas.tseries.holiday import USFederalHolidayCalendar
+        holidays = {x.date() for x in USFederalHolidayCalendar().holidays(d-timedelta(days=12), d)}
+        expected = d - timedelta(days=1)
+        while expected.weekday() >= 5 or expected in holidays:
+            expected -= timedelta(days=1)
+        for key in ["SOFR", "TGCR", "BGCR"]:
+            rows = {date.fromisoformat(r["effectiveDate"]): r["percentRate"] for r in rates
+                    if r["type"] == key and r["effectiveDate"] < str(d)}
+            add(key, "nyfed", rows, [url], [stamp], expected)
+    except Exception as exc:
+        errors["nyfed"] = str(exc)[:180]
+
+    try:
+        data, stamp = read(BOARD)
+        item = json.loads(data)
+        day, effective = [datetime.strptime(item[k], "%m/%d/%Y").date() for k in ("ForDate", "EffectiveDate")]
+        prior = day-timedelta(days=1)
+        if not effective <= prior or day != now.astimezone(ZoneInfo("Asia/Shanghai")).date():
+            raise ValueError("need separate prior or updated Board release")
+        add("IORB", "board", {day:item["Value"], prior:item["Value"]}, [BOARD], [stamp], day)
+        records["IORB"].update(effective_from=str(effective), previous_basis="same Board effective interval")
+    except Exception as exc:
+        errors["IORB"] = str(exc)[:180]
+
+    blocked = {}
+    for k, sym in zip("NDX SOX SPX QQQ SMH SOXX TLT GOLD DXY USDJPY WTI MOVE".split(),
+                      "%5ENDX %5ESOX %5EGSPC QQQ SMH SOXX TLT GC%3DF DX-Y.NYB JPY%3DX CL%3DF %5EMOVE".split()):
+        blocked[k] = dict(url=f"https://finance.yahoo.com/quote/{sym}/history/", terms=[TERMS["yahoo"]],
+                          require="dated unadjusted close and prior; confirm original contract, fixing and timezone")
+        if k in ("NDX", "SOX"):
+            blocked[k].update(second=f"https://indexes.nasdaqomx.com/Index/History/{k}",
+                              require="two same-day final closes at 2dp; subtract prior historical close, quarantine summary conflicts")
+            blocked[k]["terms"].append(TERMS["nasdaq"])
+    for k in ["VIX", "VXN"]:
+        blocked[k] = dict(url=f"https://cdn.cboe.com/api/global/us_indices/daily_prices/{k}_History.csv",
+                          terms=[TERMS["cboe"]], require="final dated close and prior")
+    for k in ["BAMLH0A0HYM2", "BAMLC0A0CM", "NFCI", "ANFCI", "BAMLH0A3HYC"]:
+        u = "https://fred.stlouisfed.org/series/"+k
+        blocked[k] = dict(url=u, terms=[u], require="latest published weekly vintage" if "NFCI" in k else "latest published daily OAS, convert percent to bp")
+    for k, entry in blocked.items():
+        entry.update(license="no_external_grant_confirmed", quality="direct_check_required",
+                     observation_target=str(d) if "latest published" not in entry["require"] else "latest released by generated_utc")
+    coverage = {}
+    for name, members in GROUPS.items():
+        missing = [k for k in members.split() if k not in records]
+        coverage[name] = dict(shared=len(members.split())-len(missing), total=len(members.split()), missing=missing)
+    result = dict(schema_version="pios-public-research-1", market_date=str(d), generated_utc=utc().isoformat(),
+                  strategy="NQ-Sentinel V7.2-Core100", records=records, direct_read=blocked, coverage=coverage,
+                  data_quality="PARTIAL_RESEARCH_ONLY", verified=False, production=False, trading=False,
+                  core100=dict(status="withheld_pending_NDX_derived_distribution_rights",
+                               local_fields="MA5 MA20 MA50 MA100 MA200 MA300 DVOL20 target buffer_line bias drawdown"),
+                  errors=errors, notice=NOTICE, commit=os.getenv("GITHUB_SHA"), run_id=os.getenv("GITHUB_RUN_ID"))
+    result["snapshot_id"] = str(d)+"-"+hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()[:20]
+    print(result["snapshot_id"], list(records), errors)
+    if not records:
+        raise ValueError("no publishable records")
+    out = Path("public")
+    out.mkdir(exist_ok=True)
+    (out/"verified_cockpit_snapshot.json").write_text(json.dumps(result, indent=2), encoding="utf8")
+
+
+if __name__ == "__main__":
+    collect()

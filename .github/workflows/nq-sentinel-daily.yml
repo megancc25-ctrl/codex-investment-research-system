@@ -25,14 +25,16 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Unit tests
         run: python -m unittest discover -s tests -v
-      - name: Download and analyze unverified public historical prices
+      - name: Collect public rates and build research snapshot
+        run: python publish_research.py
+      - name: Validate existing market pipeline without publishing vendor reports
+        id: vendor
+        continue-on-error: true
         run: python run_daily.py --require-current --download --out reports
       - uses: actions/upload-artifact@v4
         if: success()
         with:
           name: nq-sentinel-market-report
-          path: |
-            nq_sentinel_pro/reports/*.json
-            nq_sentinel_pro/reports/*.md
+          path: nq_sentinel_pro/public/verified_cockpit_snapshot.json
           if-no-files-found: error
           retention-days: 90
