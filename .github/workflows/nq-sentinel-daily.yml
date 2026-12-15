@@ -3,8 +3,8 @@ name: NQ Sentinel public market report
 on:
   workflow_dispatch:
   schedule:
-    # 23:30 UTC Mon-Fri, safely after standard and summer-time US close.
-    - cron: '30 23 * * 1-5'
+    # Allow 107 minutes before 08:00 Beijing. Scheduler latency is not guaranteed.
+    - cron: '13 22 * * 1-5'
 
 permissions:
   contents: read
@@ -26,7 +26,7 @@ jobs:
       - name: Unit tests
         run: python -m unittest discover -s tests -v
       - name: Download and analyze unverified public historical prices
-        run: python run_daily.py --download --out reports
+        run: python run_daily.py --require-current --download --out reports
       - uses: actions/upload-artifact@v4
         if: success()
         with:
@@ -34,4 +34,5 @@ jobs:
           path: |
             nq_sentinel_pro/reports/*.json
             nq_sentinel_pro/reports/*.md
+          if-no-files-found: error
           retention-days: 90
