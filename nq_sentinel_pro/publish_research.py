@@ -1,5 +1,4 @@
 """Only publish allowlisted public research data. Never serialize private input."""
-import hashlib
 import json
 import math
 import os
@@ -11,6 +10,7 @@ from zoneinfo import ZoneInfo
 import exchange_calendars as xc
 import requests
 
+import quality
 from sentinel.freshness import check_close
 
 TREASURY = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml?data=daily_treasury_{}yield_curve&field_tdr_date_value_month={}"
@@ -31,7 +31,7 @@ NOTICE = ("Source: Federal Reserve Bank of New York. The SOFR, TGCR and BGCR dat
 GROUPS = {
     "core": "NDX SOX SPX VIX BC_2YEAR BC_10YEAR BC_30YEAR TC_10YEAR BAMLH0A0HYM2 SOFR",
     "CRS": "NDX SOX SPX TLT GOLD DXY USDJPY VIX VXN MOVE BC_10YEAR BC_30YEAR TC_10YEAR BAMLH0A0HYM2 BAMLC0A0CM SOFR TGCR BGCR IORB NFCI ANFCI",
-    "NQ": "NDX SOX QQQ SMH SOXX SPX VIX VXN BC_10YEAR BC_30YEAR TC_10YEAR DXY USDJPY GOLD WTI BAMLH0A0HYM2",
+    "NQ": " ".join(quality.NQ),
     "FRIE": "NDX SOX SPX QQQ SMH SOXX SOX_NDX_EXCESS VIX VXN VIX_TERM_RATIO BC_10YEAR TC_10YEAR BAMLH0A0HYM2 BAMLC0A0CM BAMLH0A3HYC SOFR SOFR_IORB_SPREAD FX_CARRY_TRIPLE FINRA_MARGIN_DEBT HYPERSCALER_CAPEX_OCF",
 }
 
@@ -54,8 +54,8 @@ def collect():
         session = cal.previous_session(session)
     d = session.date()
     check_close(str(d))
-    slot = (now - timedelta(hours=22, minutes=13)).date()
-    print("latest 22:13 UTC slot", slot, "session", d, "match", slot == d, "event", os.getenv("GITHUB_EVENT_NAME"))
+    if str(d) != os.environ["TARGET_DATE"]:
+        raise ValueError("target date drift")
     records = {}
     errors = {}
 
@@ -126,7 +126,7 @@ def collect():
                           require="dated unadjusted close and prior; confirm original contract, fixing and timezone")
         if k in ("NDX", "SOX"):
             blocked[k].update(second=f"https://indexes.nasdaqomx.com/Index/History/{k}",
-                              require="two same-day final closes at 2dp; subtract prior historical close, quarantine summary conflicts")
+                              require="two final closes match at 2dp; verify prior independently")
             blocked[k]["terms"].append(TERMS["nasdaq"])
     for k in ["VIX", "VXN"]:
         blocked[k] = dict(url=f"https://cdn.cboe.com/api/global/us_indices/daily_prices/{k}_History.csv",
@@ -173,13 +173,18 @@ def collect():
     for name, members in GROUPS.items():
         missing = [k for k in members.split() if k not in records]
         coverage[name] = dict(shared=len(members.split())-len(missing), total=len(members.split()), missing=missing)
-    result = dict(schema_version="pios-public-research-1", market_date=str(d), generated_utc=utc().isoformat(),
+    coverage["NQ"] = quality.coverage(records, str(d))
+    ok = quality.passes(coverage["NQ"])
+    result = dict(schema_version=quality.SCHEMA, revision=quality.REVISION, source=os.environ["SOURCE"], market_date=str(d), generated_utc=utc().isoformat(),
                   strategy="NQ-Sentinel V7.2-Core100", records=records, direct_read=blocked, coverage=coverage,
-                  data_quality="PARTIAL_RESEARCH_ONLY", verified=False, production=False, trading=False,
+                  data_quality="SHARED_DATA_PASS" if ok else "PARTIAL_RESEARCH_ONLY", verified=ok, production=False, trading=False,
                   core100=dict(status="withheld_pending_NDX_derived_distribution_rights",
                                local_fields="MA5 MA20 MA50 MA100 MA200 MA300 DVOL20 target buffer_line bias drawdown"),
                   errors=errors, notice=NOTICE, commit=os.getenv("GITHUB_SHA"), run_id=os.getenv("GITHUB_RUN_ID"))
-    result["snapshot_id"] = str(d)+"-"+hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()[:20]
+    result["snapshot_id"] = quality.identity(result)
+    with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
+        label = "market-report" if quality.accepted(result, str(d)) else "diagnostic"
+        print("artifact=nq-sentinel-" + label, file=stream)
     print(result["snapshot_id"], list(records), errors)
     if not records:
         raise ValueError("no publishable records")

@@ -3,6 +3,10 @@ name: NQ Sentinel public market report
 on:
   workflow_dispatch:
     inputs:
+      target_date:
+        description: "Closed XNYS session YYYY-MM-DD"
+        type: string
+        required: true
       source:
         type: choice
         options: [manual, backup]
@@ -21,6 +25,9 @@ permissions:
 
 jobs:
   research:
+    if: github.ref == 'refs/heads/main'
+    env:
+      SOURCE: ${{ inputs.source || github.event_name }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -39,20 +46,32 @@ jobs:
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE: ${{ inputs.source || github.event_name }}
+          REQUESTED: ${{ inputs.target_date }}
         run: python schedule_guard.py
       - if: steps.gate.outputs.ready == 'true'
         name: Collect public rates and build research snapshot
+        id: collect
+        env:
+          TARGET_DATE: ${{ steps.gate.outputs.day }}
         run: python publish_research.py
-      - if: steps.gate.outputs.ready == 'true'
-        name: Validate existing market pipeline without publishing vendor reports
-        id: vendor
-        continue-on-error: true
-        run: python run_daily.py --require-current --download --out reports
       - uses: actions/upload-artifact@v4
         if: success() && steps.gate.outputs.ready == 'true'
         with:
-          name: nq-sentinel-market-report
+          name: ${{ steps.collect.outputs.artifact }}
           path: nq_sentinel_pro/public/verified_cockpit_snapshot.json
           if-no-files-found: error
           retention-days: 90
+      - name: Require shared data acceptance (no production release)
+        if: steps.gate.outputs.ready == 'true'
+        env:
+          TARGET_DATE: ${{ steps.gate.outputs.day }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          from quality import accepted
+          s = json.loads(Path("public/verified_cockpit_snapshot.json").read_bytes())
+          print(s["source"], s["snapshot_id"], s["coverage"]["NQ"])
+          if not accepted(s, os.environ["TARGET_DATE"]):
+              raise SystemExit("NO-GO: diagnostic only")
+          PY
