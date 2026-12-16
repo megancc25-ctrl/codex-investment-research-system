@@ -11,7 +11,6 @@ import exchange_calendars as xc
 import requests
 
 import quality
-from sentinel.freshness import check_close
 
 TREASURY = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml?data=daily_treasury_{}yield_curve&field_tdr_date_value_month={}"
 NY = "https://markets.newyorkfed.org/api/rates/secured/all/search.json?"
@@ -29,7 +28,7 @@ NOTICE = ("Source: Federal Reserve Bank of New York. The SOFR, TGCR and BGCR dat
           "PIOS is not affiliated with the New York Fed. The New York Fed does not sanction, endorse, or recommend any products or services offered by PIOS. "
           "Redistribute with the same terms and notices. Changes in basis points calculated by PIOS.")
 GROUPS = {
-    "core": "NDX SOX SPX VIX BC_2YEAR BC_10YEAR BC_30YEAR TC_10YEAR BAMLH0A0HYM2 SOFR",
+    "core": " ".join(quality.CORE),
     "CRS": "NDX SOX SPX TLT GOLD DXY USDJPY VIX VXN MOVE BC_10YEAR BC_30YEAR TC_10YEAR BAMLH0A0HYM2 BAMLC0A0CM SOFR TGCR BGCR IORB NFCI ANFCI",
     "NQ": " ".join(quality.NQ),
     "FRIE": "NDX SOX SPX QQQ SMH SOXX SOX_NDX_EXCESS VIX VXN VIX_TERM_RATIO BC_10YEAR TC_10YEAR BAMLH0A0HYM2 BAMLC0A0CM BAMLH0A3HYC SOFR SOFR_IORB_SPREAD FX_CARRY_TRIPLE FINRA_MARGIN_DEBT HYPERSCALER_CAPEX_OCF",
@@ -53,7 +52,7 @@ def collect():
     if cal.session_close(session) > now:
         session = cal.previous_session(session)
     d = session.date()
-    check_close(str(d))
+    # The latest closed session must equal the immutable event target even on weekends.
     if str(d) != os.environ["TARGET_DATE"]:
         raise ValueError("target date drift")
     records = {}
@@ -95,11 +94,7 @@ def collect():
         url = NY + f"startDate={d-timedelta(days=12)}&endDate={d}"
         data, stamp = read(url)
         rates = json.loads(data)["refRates"]
-        from pandas.tseries.holiday import USFederalHolidayCalendar
-        holidays = {x.date() for x in USFederalHolidayCalendar().holidays(d-timedelta(days=12), d)}
-        expected = d - timedelta(days=1)
-        while expected.weekday() >= 5 or expected in holidays:
-            expected -= timedelta(days=1)
+        expected = quality.prior_rate_day(d)
         for key in ["SOFR", "TGCR", "BGCR"]:
             rows = {date.fromisoformat(r["effectiveDate"]): r["percentRate"] for r in rates
                     if r["type"] == key and r["effectiveDate"] < str(d)}
@@ -174,6 +169,7 @@ def collect():
         missing = [k for k in members.split() if k not in records]
         coverage[name] = dict(shared=len(members.split())-len(missing), total=len(members.split()), missing=missing)
     coverage["NQ"] = quality.coverage(records, str(d))
+    coverage["core"] = quality.coverage(records, str(d), quality.CORE)
     ok = quality.passes(coverage["NQ"])
     result = dict(schema_version=quality.SCHEMA, revision=quality.REVISION, source=os.environ["SOURCE"], market_date=str(d), generated_utc=utc().isoformat(),
                   strategy="NQ-Sentinel V7.2-Core100", records=records, direct_read=blocked, coverage=coverage,

@@ -21,22 +21,30 @@ def api(path, *args):
     return subprocess.check_output(["gh", "api", f"repos/{repo}/actions/{path}", *args], timeout=60)
 
 
-def target(created, now, source, requested):
+def before_deadline(day, instant):
+    # Midnight UTC is 08:00 Beijing on the next calendar day.
+    return instant.astimezone(timezone.utc).date() == date.fromisoformat(day)
+
+
+def target(created, now, source, requested, cron=None):
     if source == "schedule":
-        # Never reinterpret a late start or rerun as the next session.
-        if created.hour != 22 or created.minute < 13:
-            raise ValueError("ambiguous schedule slot")
-        day = created.date()
-    else:
+        slots = {f"13 22 * * {i}": i for i in range(1, 6)}
+        if cron not in slots:
+            raise ValueError(f"ambiguous schedule slot: {cron!r}, created={created}")
+        day = created.date() - timedelta(days=(created.isoweekday()-slots[cron]) % 7)
+    elif source in ("backup", "manual"):
         day = date.fromisoformat(requested)
+    else:
+        raise ValueError(f"unknown source: {source}")
     slot = datetime.combine(day, datetime.min.time(), timezone.utc) + timedelta(hours=22, minutes=13)
     if source == "backup" and not 17 <= (created-slot).total_seconds()/60 < 48:
         raise ValueError("outside backup window")
     cal = xc.get_calendar("XNYS")
     if not cal.is_session(str(day)):
+        print("non-session", source, day)
         return None
     if created < slot or now + timedelta(minutes=25) >= cal.session_close(cal.next_session(str(day))):
-        raise ValueError("outside target session")
+        raise ValueError(f"outside target session: {day}, created={created}, now={now}")
     return str(day)
 
 
@@ -80,7 +88,12 @@ def dispatch(now):
         with log.open("a", encoding="utf8") as out:
             print(json.dumps(event), file=out)
     record()
-    day = target(now, now, "backup", str(now.date()))
+    try:
+        day = target(now, now, "backup", str(now.date()))
+    except ValueError as exc:
+        event.update(rejected=str(exc))
+        record()
+        raise
     if day:
         response = json.loads(api(f"workflows/{workflow}/dispatches", "-f", "ref=main",
                                   "-f", "inputs[source]=backup", "-f", f"inputs[target_date]={day}",
@@ -99,7 +112,10 @@ if __name__ == "__main__":
     else:
         source = os.environ["SOURCE"]
         created = json.loads(api("runs/" + os.environ["GITHUB_RUN_ID"]))["created_at"]
-        day = target(datetime.fromisoformat(created.replace("Z", "+00:00")), now, source, os.getenv("REQUESTED"))
+        day = target(datetime.fromisoformat(created.replace("Z", "+00:00")), now, source,
+                     os.getenv("REQUESTED"), os.getenv("CRON"))
+        print("created", created, "cron", os.getenv("CRON"), "target", day,
+              "before_0800_bjt", bool(day and before_deadline(day, now)))
         ready = bool(day and not delivered(day))
         print(source, day, REVISION, "collect", ready)
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:

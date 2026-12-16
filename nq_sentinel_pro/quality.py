@@ -2,11 +2,12 @@
 import hashlib
 import json
 import math
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 SCHEMA = "pios-public-research-2"
-REVISION = 1  # increment explicitly for a corrective release
+REVISION = 2  # increment explicitly for a corrective release
+CORE = "NDX SOX SPX VIX BC_2YEAR BC_10YEAR BC_30YEAR TC_10YEAR BAMLH0A0HYM2 SOFR".split()
 NQ = "NDX SOX QQQ SMH SOXX SPX VIX VXN BC_10YEAR BC_30YEAR TC_10YEAR DXY USDJPY GOLD WTI BAMLH0A0HYM2".split()
 DUAL = {"NDX", "SOX", "SPX", "VIX"}
 RATES = {"BC_10YEAR", "BC_30YEAR", "TC_10YEAR"}
@@ -31,11 +32,26 @@ def matches(a, b, day):
                     for k in ("value", "previous")))
 
 
+def prior_rate_day(d):
+    from pandas.tseries.holiday import USFederalHolidayCalendar
+    holidays = {x.date() for x in USFederalHolidayCalendar().holidays(d-timedelta(days=12), d)}
+    prior = d - timedelta(days=1)
+    while prior.weekday() >= 5 or prior in holidays:
+        prior -= timedelta(days=1)
+    return prior
+
+
 def valid(k, r, day):
     try:
-        if not pair(r, day) or not all(r[x] for x in ("source", "received_utc", "terms", "license")):
+        if not r or not all(r[x] for x in ("source", "received_utc", "terms", "license")):
             return False
-        if k in RATES:
+        if k == "SOFR":
+            return (pair(r, str(prior_rate_day(date.fromisoformat(day))))
+                    and r["quality"] == "checked_source_date" and r["license"] == "with_notice"
+                    and r["unit"] == "percent" and all(u.startswith("https://markets.newyorkfed.org/") for u in r["source"]))
+        if not pair(r, day):
+            return False
+        if k in RATES or k == "BC_2YEAR":
             return (r["quality"] == "checked_source_date" and r["license"] == "US_government_fact"
                     and r["unit"] == "percent" and all(u.startswith("https://home.treasury.gov/") for u in r["source"]))
         def approved(x):
@@ -46,9 +62,9 @@ def valid(k, r, day):
         return False
 
 
-def coverage(records, day):
-    missing = [k for k in NQ if not valid(k, records.get(k), day)]
-    return dict(shared=len(NQ)-len(missing), total=len(NQ), missing=missing)
+def coverage(records, day, members=NQ):
+    missing = [k for k in members if not valid(k, records.get(k), day)]
+    return dict(shared=len(members)-len(missing), total=len(members), missing=missing)
 
 
 def passes(c):
@@ -61,6 +77,7 @@ def accepted(s, day):
         return (s["market_date"] == day and s["schema_version"] == SCHEMA and s["revision"] == REVISION
                 and s["verified"] is True and s["data_quality"] == "SHARED_DATA_PASS"
                 and s["production"] is False and s["trading"] is False
+                and s["coverage"]["core"] == coverage(s["records"], day, CORE)
                 and passes(c) and c == s["coverage"]["NQ"] and identity(s) == s["snapshot_id"])
     except (KeyError, TypeError, AttributeError):
         return False

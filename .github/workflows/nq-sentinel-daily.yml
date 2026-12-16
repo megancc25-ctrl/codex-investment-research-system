@@ -13,7 +13,11 @@ on:
         default: manual
   schedule:
     # Allow 107 minutes before 08:00 Beijing. Scheduler latency is not guaranteed.
-    - cron: '13 22 * * 1-5'
+    - cron: '13 22 * * 1'
+    - cron: '13 22 * * 2'
+    - cron: '13 22 * * 3'
+    - cron: '13 22 * * 4'
+    - cron: '13 22 * * 5'
 
 concurrency:
   group: nq-sentinel-daily
@@ -47,6 +51,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REQUESTED: ${{ inputs.target_date }}
+          CRON: ${{ github.event.schedule }}
         run: python schedule_guard.py
       - if: steps.gate.outputs.ready == 'true'
         name: Collect public rates and build research snapshot
@@ -70,8 +75,11 @@ jobs:
           import json, os
           from pathlib import Path
           from quality import accepted
+          from schedule_guard import before_deadline
+          from datetime import datetime, timezone
           s = json.loads(Path("public/verified_cockpit_snapshot.json").read_bytes())
           print(s["source"], s["snapshot_id"], s["coverage"]["NQ"])
+          print("before_0800_bjt", before_deadline(s["market_date"], datetime.now(timezone.utc)))
           if not accepted(s, os.environ["TARGET_DATE"]):
               raise SystemExit("NO-GO: diagnostic only")
           PY
