@@ -81,3 +81,68 @@ def accepted(s, day):
                 and passes(c) and c == s["coverage"]["NQ"] and identity(s) == s["snapshot_id"])
     except (KeyError, TypeError, AttributeError):
         return False
+
+# Consumer-only projection. Never merge diagnostic values into strategy inputs.
+def read_research(raw, consumer, expected_day=None):
+    from datetime import datetime, timezone
+
+    s = json.loads(raw)
+    day, rows, cov = s["market_date"], s["records"], s["coverage"]
+    date.fromisoformat(day)
+    if (s["schema_version"] != SCHEMA or s["revision"] != REVISION
+            or s["snapshot_id"] != identity(s)):
+        raise ValueError("invalid public snapshot identity or revision")
+    nq = coverage(rows, day)
+    if nq != cov["NQ"] or coverage(rows, day, CORE) != cov["core"]:
+        raise ValueError("inconsistent core/NQ coverage")
+    reasons = []
+    if expected_day is not None and expected_day != day:
+        reasons.append(f"market_date={day}, expected={expected_day}")
+    if not accepted(s, day):
+        reasons.append(f'{s["data_quality"]}, verified={s["verified"]}')
+    if nq["shared"] < 13:
+        reasons.append(f'NQ {nq["shared"]}/16 < 13/16')
+    missing = sorted(REQUIRED.intersection(nq["missing"]))
+    if missing:
+        reasons.append("missing critical: " + ", ".join(missing))
+    if consumer in ("CRS", "FRIE"):
+        status = (s.get("gatekeeper") or {}).get("status")
+        if status != "PASSED":
+            reasons.append(f"gatekeeper.status={status}, require PASSED")
+        if not s.get("bundle"):
+            reasons.append("missing signed cockpit bundle")
+
+    fields = {k: r for k, r in rows.items() if k in NQ and valid(k, r, day)}
+    if consumer == "FRIE":
+        for k in ("BC_30YEAR", "VXN", "GOLD", "WTI", "DXY", "USDJPY"):
+            fields.pop(k, None)
+    if consumer == "CRS":
+        for k in ("QQQ", "SMH", "SOXX", "WTI"):
+            fields.pop(k, None)
+    if consumer != "NQ" and s.get("notice"):
+        for k in ("SOFR", "TGCR", "BGCR") if consumer == "CRS" else ("SOFR",):
+            r = rows.get(k)
+            if valid("SOFR", r, day) and r["previous_date"] == str(prior_rate_day(date.fromisoformat(r["observed"]))):
+                fields[k] = r
+        board = rows.get("IORB", {})
+        if (board.get("source") == ["https://www.federalreserve.gov/monetarypolicy/prates/PRATES.json"]
+                and board.get("license") == "US_government_fact" and board.get("quality") == "checked_source_date"
+                and board.get("unit") == "percent" and board.get("received_utc") and board.get("terms")
+                and pair(board, str(date.fromisoformat(day)+timedelta(days=1)))
+                and board["previous_date"] == day and board["effective_from"] <= day
+                and board["value"] == board["previous"]):
+            if consumer == "CRS":
+                fields["IORB"] = board
+            sofr, spread = fields.get("SOFR"), rows.get("SOFR_IORB_SPREAD")
+            if (consumer == "FRIE" and sofr and spread and board["effective_from"] <= sofr["previous_date"]
+                    and spread.get("quality") == "derived_by_PIOS_same_effective_interval"
+                    and spread.get("unit") == "bp" and pair(spread, sofr["observed"])
+                    and spread["previous_date"] == sofr["previous_date"]
+                    and all(spread[k] == round(100*(sofr[k]-board["value"]), 6) for k in ("value", "previous"))):
+                fields["SOFR_IORB_SPREAD"] = spread
+    if len(fields) != cov[consumer]["shared"] or set(fields).intersection(cov[consumer]["missing"]):
+        reasons.append("consumer coverage differs from validated fields")
+    return dict(consumer=consumer, parsed=True, snapshot_id=s["snapshot_id"], schema_version=SCHEMA,
+                revision=s["revision"], market_date=day, data_quality=s["data_quality"], coverage=cov[consumer],
+                sha256=hashlib.sha256(raw).hexdigest(), read_utc=datetime.now(timezone.utc).isoformat(),
+                research=fields, notice=s.get("notice"), reasons=reasons, adopted=[], report_generated_at=None)
