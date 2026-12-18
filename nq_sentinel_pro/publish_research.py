@@ -164,6 +164,12 @@ def collect():
                      ("VIX", "https://finance.yahoo.com/quote/%5EVIX/history/")):
         blocked[key].update(second=url, require="two final closes match at 2dp; verify prior independently")
 
+    checks = {}
+    if os.environ["SOURCE"] != "local":
+        import closes
+        prior = str(cal.previous_session(session).date())
+        checks = closes.public_checks(closes.collect(prior, str(d)), str(d))
+        print("Dated market checks", checks)
     coverage = {}
     for name, members in GROUPS.items():
         missing = [k for k in members.split() if k not in records]
@@ -172,7 +178,7 @@ def collect():
     coverage["core"] = quality.coverage(records, str(d), quality.CORE)
     ok = quality.passes(coverage["NQ"])
     result = dict(schema_version=quality.SCHEMA, revision=quality.REVISION, source=os.environ["SOURCE"], market_date=str(d), generated_utc=utc().isoformat(),
-                  strategy="NQ-Sentinel V7.2-Core100", records=records, direct_read=blocked, coverage=coverage,
+                  strategy="NQ-Sentinel V7.2-Core100", records=records, close_checks=checks, direct_read=blocked, coverage=coverage,
                   data_quality="SHARED_DATA_PASS" if ok else "PARTIAL_RESEARCH_ONLY", verified=ok, production=False, trading=False,
                   core100=dict(status="withheld_pending_NDX_derived_distribution_rights",
                                local_fields="MA5 MA20 MA50 MA100 MA200 MA300 DVOL20 target buffer_line bias drawdown"),
