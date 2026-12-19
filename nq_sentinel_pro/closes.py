@@ -1,5 +1,6 @@
 """Dated, unadjusted quotes. Public artifacts only contain check results."""
 import csv
+import json
 import io
 import math
 from concurrent.futures import ThreadPoolExecutor
@@ -55,6 +56,14 @@ def read(k, provider, prior, day):
         if body["symbol"] != k:
             raise ValueError("symbol mismatch")
         rows = ((date_us(x["date"]), x["close"]) for x in body["tradesTable"]["rows"])
+    elif provider == "Sina" and k in ("NDX", "SOX"):
+        url = ("https://stock.finance.sina.com.cn/usstock/api/jsonp.php/var_data=/"
+               f"US_MinKService.getDailyK?symbol=.{k.lower()}&type=day")
+        body = get(url).text.split("var_data=", 1)[-1].strip()
+        if not body.startswith("([") or not body.endswith("]);"):
+            raise ValueError("unexpected daily history format")
+        rows = ((v["d"], v["c"]) for v in json.loads(body[1:-2]))
+        return dict(quote(rows, provider, prior, day), url=url)
     elif provider == "Cboe":
         r = get(f"https://cdn.cboe.com/api/global/us_indices/daily_prices/{k}_History.csv")
         table = csv.reader(io.StringIO(r.content.decode("utf-8-sig")))
@@ -79,6 +88,9 @@ def collect(prior, day):
     with ThreadPoolExecutor(4) as pool:
         for (k, provider), row in zip(pairs, pool.map(run, pairs)):
             result[k][provider] = row
+    for key in ("NDX", "SOX"):
+        if any("error" in r for r in result[key].values()):
+            result[key]["Sina"] = run((key, "Sina"))
     return result
 
 

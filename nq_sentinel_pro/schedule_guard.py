@@ -28,7 +28,8 @@ def before_deadline(day, instant):
 
 def target(created, now, source, requested, cron=None):
     if source == "schedule":
-        slots = {f"13 22 * * {i}": i for i in range(1, 6)}
+        slots = {f"{minute} {hour} * * {i}": i
+                 for hour, minute in [(21, 17), (22, 13), (23, 21)] for i in range(1, 6)}
         if cron not in slots:
             raise ValueError(f"ambiguous schedule slot: {cron!r}, created={created}")
         day = created.date() - timedelta(days=(created.isoweekday()-slots[cron]) % 7)
@@ -37,6 +38,9 @@ def target(created, now, source, requested, cron=None):
     else:
         raise ValueError(f"unknown source: {source}")
     slot = datetime.combine(day, datetime.min.time(), timezone.utc) + timedelta(hours=22, minutes=13)
+    if source == "schedule":
+        minute, hour = map(int, cron.split()[:2])
+        slot = slot.replace(hour=hour, minute=minute)
     if source == "backup" and not 17 <= (created-slot).total_seconds()/60 < 48:
         raise ValueError("outside backup window")
     cal = xc.get_calendar("XNYS")

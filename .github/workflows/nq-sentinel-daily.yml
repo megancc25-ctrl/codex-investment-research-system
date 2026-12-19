@@ -12,12 +12,22 @@ on:
         options: [manual, backup]
         default: manual
   schedule:
-    # Allow 107 minutes before 08:00 Beijing. Scheduler latency is not guaranteed.
+    # UTC, staggered after the US close. Keep the weekday in each trigger for delayed runs.
+    - cron: '17 21 * * 1'
+    - cron: '17 21 * * 2'
+    - cron: '17 21 * * 3'
+    - cron: '17 21 * * 4'
+    - cron: '17 21 * * 5'
     - cron: '13 22 * * 1'
     - cron: '13 22 * * 2'
     - cron: '13 22 * * 3'
     - cron: '13 22 * * 4'
     - cron: '13 22 * * 5'
+    - cron: '21 23 * * 1'
+    - cron: '21 23 * * 2'
+    - cron: '21 23 * * 3'
+    - cron: '21 23 * * 4'
+    - cron: '21 23 * * 5'
 
 concurrency:
   group: nq-sentinel-daily
