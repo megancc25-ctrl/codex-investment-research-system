@@ -11,7 +11,7 @@ from decimal import Decimal, InvalidOperation
 
 SCHEMA = "core100-ndx-input-v1"
 REQUIRED_RIGHTS = ("internal_research", "local_storage", "derived_metrics",
-                   "asset_allocation_research")
+                   "asset_allocation_research", "internal_module_sharing")
 
 
 def sha256(data):
