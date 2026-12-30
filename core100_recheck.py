@@ -10,11 +10,13 @@ Output JSON to private stdout. DVOL/T/k are percent values; weights are ratios.
 No network, persistence, ledger decisions or orders.
 """
 import csv
+import io
 import json
 import math
 import sys
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, localcontext
+from core100_data_contract import build_input_manifest
 
 PRECISION = 50
 Q80_N = 252
@@ -138,10 +140,20 @@ def calculate(rows, sessions, asof):
 
 
 if __name__ == "__main__":
-    with open(sys.argv[2], encoding="utf-8-sig") as f:
-        calendar = f.read().splitlines()
-    sys.stdin.reconfigure(encoding="utf-8-sig")
-    reader = csv.reader(sys.stdin)
+    if len(sys.argv) != 5:
+        raise SystemExit("Usage: core100_recheck.py YYYY-MM-DD sessions.txt license.json < authorized.csv")
+    asof, calendar_path, license_path, calendar_source = sys.argv[1:]
+    with open(calendar_path, "rb") as f:
+        calendar_bytes = f.read()
+    with open(license_path, encoding="utf-8") as f:
+        license_manifest = json.load(f)
+    csv_bytes = sys.stdin.buffer.read()
+    input_manifest = build_input_manifest(csv_bytes, calendar_bytes, license_manifest,
+                                          asof, calendar_source, environment="local")
+    calendar = calendar_bytes.decode("utf-8-sig").splitlines()
+    reader = csv.reader(io.StringIO(csv_bytes.decode("utf-8-sig")))
     if next(reader) != ["date", "symbol", "close"]:
         raise ValueError("Expected date,symbol,close")
-    print(json.dumps(calculate(list(reader), calendar, sys.argv[1]), allow_nan=False))
+    result = calculate(list(reader), calendar, asof)
+    result["input_manifest"] = input_manifest
+    print(json.dumps(result, allow_nan=False))
