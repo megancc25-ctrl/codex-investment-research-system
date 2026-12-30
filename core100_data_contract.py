@@ -62,7 +62,7 @@ def build_input_manifest(csv_bytes, calendar_bytes, license_manifest, asof,
     sessions = [line.strip() for line in calendar_text.splitlines() if line.strip()]
     if len(rows) < 400 or len(rows) != len(sessions):
         raise ValueError("Need >=400 one-to-one NDX closes and calendar sessions")
-    if license_manifest.get("symbol") not in (None, "NDX"):
+    if license_manifest.get("symbol") != "NDX":
         raise ValueError("License manifest symbol must identify NDX")
     prices = []
     for row, session in zip(rows, sessions):
@@ -77,10 +77,15 @@ def build_input_manifest(csv_bytes, calendar_bytes, license_manifest, asof,
         prices.append(price)
     if sessions != sorted(set(sessions)) or sessions[-1] != asof:
         raise ValueError("Calendar must be unique, ascending and end on asof")
-    if date.fromisoformat(sessions[-1]) < date.fromisoformat(license_manifest["effective_from"]):
-        raise ValueError("License is not effective for the data period")
-    if license_manifest.get("effective_to") and date.fromisoformat(sessions[0]) > date.fromisoformat(license_manifest["effective_to"]):
-        raise ValueError("Data period is outside license term")
+    if date.fromisoformat(sessions[0]) < date.fromisoformat(license_manifest["history_start"]):
+        raise ValueError("Historical data begins before the licensed coverage window")
+    if date.fromisoformat(sessions[-1]) > date.fromisoformat(license_manifest["history_end"]):
+        raise ValueError("Historical data ends after the licensed coverage window")
+    today = date.today()
+    if today < date.fromisoformat(license_manifest["effective_from"]):
+        raise ValueError("License is not yet effective")
+    if license_manifest.get("effective_to") and today > date.fromisoformat(license_manifest["effective_to"]):
+        raise ValueError("License term has expired")
     csv_hash = sha256(csv_bytes)
     calendar_hash = sha256(calendar_bytes)
     authorization_hash = sha256(json.dumps(license_manifest, sort_keys=True).encode("utf-8"))
