@@ -17,10 +17,14 @@ class Core100DataContractTests(unittest.TestCase):
                 days.append(d.isoformat())
             d += timedelta(days=1)
         self.sessions = days[-400:]
-        self.csv_bytes = ("date,symbol,close\n" + "".join(
-            f"{day},NDX,{10000+i/10:.4f}\n" for i, day in enumerate(self.sessions)
+        self.csv_bytes = ("date,symbol,close
+" + "".join(
+            f"{day},NDX,{10000+i/10:.4f}
+" for i, day in enumerate(self.sessions)
         )).encode()
-        self.calendar_bytes = ("\n".join(self.sessions) + "\n").encode()
+        self.calendar_bytes = ("
+".join(self.sessions) + "
+").encode()
         self.license = {
             "schema_version": "core100-ndx-input-v1",
             "provider": "Nasdaq",
@@ -41,7 +45,8 @@ class Core100DataContractTests(unittest.TestCase):
                 "internal_research": True,
                 "local_storage": True,
                 "derived_metrics": True,
-                "asset_allocation_research": True,\n                "internal_module_sharing": True,
+                "asset_allocation_research": True,
+                "internal_module_sharing": True,
                 "cloud_processing": False,
                 "cloud_sharing": False,
             },
@@ -76,7 +81,8 @@ class Core100DataContractTests(unittest.TestCase):
             build_input_manifest(bad, self.calendar_bytes, self.license,
                                  self.sessions[-1], "independent XNYS session calendar")
         with self.assertRaisesRegex(ValueError, ">=400"):
-            build_input_manifest(self.csv_bytes, "\n".join(self.sessions[:-1]).encode(),
+            build_input_manifest(self.csv_bytes, "
+".join(self.sessions[:-1]).encode(),
                                  self.license, self.sessions[-1], "independent XNYS session calendar")
 
 
