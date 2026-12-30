@@ -1,5 +1,5 @@
 """Offline NQ-Sentinel V7.2-Core100 Scheme B arithmetic. Python 3.11+, stdlib.
-python core100_recheck.py YYYY-MM-DD sessions.txt license.json "calendar source" < authorized.csv
+python core100_recheck.py YYYY-MM-DD sessions.txt license.json "calendar source" secondary-close.json < authorized.csv
 UTF-8 CSV header exactly date,symbol,close. Ascending consecutive XNYS
 sessions, symbol NDX only, official unadjusted Nasdaq-100 price index closes.
 Provide >=400 sessions, ending on the specified latest completed session.
@@ -144,16 +144,18 @@ def calculate(rows, sessions, asof):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 5:
-        raise SystemExit("Usage: core100_recheck.py YYYY-MM-DD sessions.txt license.json < authorized.csv")
-    asof, calendar_path, license_path, calendar_source = sys.argv[1:]
+    if len(sys.argv) != 6:
+        raise SystemExit("Usage: core100_recheck.py YYYY-MM-DD sessions.txt license.json \"calendar source\" secondary-close.json < authorized.csv")
+    asof, calendar_path, license_path, calendar_source, secondary_path = sys.argv[1:]
     with open(calendar_path, "rb") as f:
         calendar_bytes = f.read()
     with open(license_path, encoding="utf-8") as f:
         license_manifest = json.load(f)
+    with open(secondary_path, encoding="utf-8") as f:
+        secondary_close_record = json.load(f)
     csv_bytes = sys.stdin.buffer.read()
     input_manifest = build_input_manifest(csv_bytes, calendar_bytes, license_manifest,
-                                          asof, calendar_source, environment="local")
+                                          asof, calendar_source, secondary_close_record, environment="local")
     calendar = calendar_bytes.decode("utf-8-sig").splitlines()
     reader = csv.reader(io.StringIO(csv_bytes.decode("utf-8-sig")))
     if next(reader) != ["date", "symbol", "close"]:
