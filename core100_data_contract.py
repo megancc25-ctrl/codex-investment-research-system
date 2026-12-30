@@ -57,8 +57,8 @@ def build_input_manifest(csv_bytes, calendar_bytes, license_manifest, asof,
     except UnicodeDecodeError as exc:
         raise ValueError("Input files must be UTF-8") from exc
     rows = list(csv.DictReader(text.splitlines()))
-    if not rows or set(rows[0]) != {"date", "symbol", "close"}:
-        raise ValueError("CSV header must be exactly date,symbol,close")
+    if not rows or list(rows[0].keys()) != ["date", "symbol", "close"]:
+        raise ValueError("CSV header must be exactly date,symbol,close in that order")
     sessions = [line.strip() for line in calendar_text.splitlines() if line.strip()]
     if len(rows) < 400 or len(rows) != len(sessions):
         raise ValueError("Need >=400 one-to-one NDX closes and calendar sessions")
@@ -78,6 +78,8 @@ def build_input_manifest(csv_bytes, calendar_bytes, license_manifest, asof,
     if sessions != sorted(set(sessions)) or sessions[-1] != asof:
         raise ValueError("Calendar must be unique, ascending and end on asof")
     secondary = secondary_close_record or {}
+    if not isinstance(secondary, dict):
+        raise ValueError("Independent final-close evidence must be an object")
     for key in ("provider", "observed", "basis", "value", "source_ref", "terms_ref"):
         if key not in secondary or secondary[key] in (None, ""):
             raise ValueError("Missing independent final-close evidence: " + key)
