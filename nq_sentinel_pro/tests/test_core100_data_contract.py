@@ -3,6 +3,8 @@ import unittest
 from datetime import date, timedelta
 from pathlib import Path
 
+import exchange_calendars as xc
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from core100_data_contract import build_input_manifest
 
@@ -10,13 +12,10 @@ from core100_data_contract import build_input_manifest
 class Core100DataContractTests(unittest.TestCase):
     def setUp(self):
         today = date.today()
-        days = []
-        d = today - timedelta(days=700)
-        while d <= today:
-            if d.weekday() < 5:
-                days.append(d.isoformat())
-            d += timedelta(days=1)
-        self.sessions = days[-400:]
+        calendar = xc.get_calendar("XNYS")
+        self.sessions = [str(item.date()) for item in calendar.sessions_in_range(
+            today - timedelta(days=700), today
+        )][-400:]
         newline = chr(10)
         self.csv_bytes = ("date,symbol,close" + newline + "".join(
             f"{day},NDX,{10000+i/10:.4f}" + newline for i, day in enumerate(self.sessions)
