@@ -1,5 +1,5 @@
 """Offline NQ-Sentinel V7.2-Core100 Scheme B arithmetic. Python 3.11+, stdlib.
-python core100_recheck.py YYYY-MM-DD sessions.txt < authorized.csv
+python core100_recheck.py YYYY-MM-DD sessions.txt license.json "calendar source" < authorized.csv
 UTF-8 CSV header exactly date,symbol,close. Ascending consecutive XNYS
 sessions, symbol NDX only, official unadjusted Nasdaq-100 price index closes.
 Provide >=400 sessions, ending on the specified latest completed session.
