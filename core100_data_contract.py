@@ -23,7 +23,7 @@ def validate_authorization(manifest, environment="local"):
         raise ValueError("Missing or unsupported license manifest schema")
     for key in ("provider", "product_code", "vendor_ticker", "official_close_field",
                 "service_order_ref", "confirmation_ref", "confirmed_by",
-                "effective_from", "confirmation_date"):
+                "effective_from", "history_start", "history_end", "confirmation_date", "symbol"):
         if not isinstance(manifest.get(key), str) or not manifest[key].strip():
             raise ValueError("Missing license evidence field: " + key)
     date.fromisoformat(manifest["effective_from"])
