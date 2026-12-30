@@ -23,23 +23,6 @@ Q80_FALLBACK_PCT = Decimal("25")
 OUTPUT_QUANTUM = Decimal("0.00000001")
 
 
-def _dvol20_from_closes(previous, current):
-    """Scheme B: 100 * sqrt(504 * mean(min(log(Pi/Pi-1), 0)^2))."""
-    if len(current) != 20 or len(previous) != 20:
-        raise ValueError("DVOL20 requires exactly 20 returns")
-    with localcontext() as ctx:
-        ctx.prec = PRECISION
-        squares = []
-        for a, b in zip(previous, current):
-            if not a.is_finite() or not b.is_finite() or a <= 0 or b <= 0:
-                raise ValueError("invalid close in DVOL20 window")
-            ret = (b / a).ln()
-            downside = min(ret, Decimal(0))
-            squares.append(downside * downside)
-        mean_square = sum(squares, Decimal(0)) / Decimal(20)
-        return (Decimal(504) * mean_square).sqrt() * Decimal(100)
-
-
 def _dvol_series(closes):
     """Return one Scheme-B DVOL20 for each close after the first 20 returns."""
     if len(closes) < 21:
@@ -56,13 +39,13 @@ def _dvol_series(closes):
 
 def _regime_stats(vols):
     """Q80 uses exactly the latest 252 valid D observations, 201st ascending."""
-    valid = [v for v in vols if isinstance(v, Decimal) and v.is_finite() and v > 0]
+    valid = [v for v in vols if isinstance(v, Decimal) and v.is_finite() and v >= 0]
     if len(valid) >= Q80_N:
         window = valid[-Q80_N:]
         q80 = sorted(window)[Q80_ORDER_STATISTIC]
-        return q80, "VALID_252", True
+        return q80, "VALID_252", True, len(window)
     # Whitepaper fallback is explicitly degraded and can never authorize a new buy.
-    return Q80_FALLBACK_PCT, "DEGRADED_FALLBACK_25_BLOCK_BUYS", False
+    return Q80_FALLBACK_PCT, "DEGRADED_FALLBACK_25_BLOCK_BUYS", False, len(valid)
 
 
 def _out(value):
@@ -114,7 +97,7 @@ def calculate(rows, sessions, asof):
             raise ValueError("Insufficient valid Scheme-B volatility observations")
         dv = vols[-1]
         prev = vols[-6]
-        q80, q80_status, q80_valid = _regime_stats(vols[-Q80_N:])
+        q80, q80_status, q80_valid, q80_count = _regime_stats(vols[-Q80_N:])
         target = min(Decimal(26), max(Decimal(22), q80))
         if not dv.is_finite() or dv <= 0:
             return dict(date=asof, n_bars=len(c), dvol_formula_version="v72_plan_b_sqrt2",
@@ -143,8 +126,8 @@ def calculate(rows, sessions, asof):
                       dvol20=_out(dv), dvol20_exact=_out_exact(dv),
                       dvol_prev5=_out(prev), dvol_prev5_exact=_out_exact(prev),
                       dvol_q80=_out(q80), dvol_q80_exact=_out_exact(q80),
-                      q80_sample_count=min(len(vols), Q80_N), q80_order_statistic_1based=201,
-                      q80_status=q80_status, target_pct=_out(target), k=_out(k), cap=_out(k),
+                      q80_sample_count=q80_count, q80_order_statistic_1based=201,
+                      q80_status=q80_status, target_pct=_out(target), target_pct_exact=_out_exact(target),\n                      k=_out(k), k_exact=_out_exact(k), cap=_out(k),
                       buffer_line=_out(k+Decimal(".20")), tier_if_eligible=tier,
                       double_cross=cross, reclaim_if_bear=reclaim,
                       probe_market_only=p/peak-1 <= Decimal("-.30") and dv < prev,
