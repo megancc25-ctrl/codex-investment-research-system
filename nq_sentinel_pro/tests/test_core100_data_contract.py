@@ -25,7 +25,7 @@ class Core100DataContractTests(unittest.TestCase):
         self.calendar_bytes = ("
 ".join(self.sessions) + "
 ").encode()
-        self.license = {
+        self.secondary = {\n            "provider": "IndependentVendor", "observed": self.sessions[-1],\n            "basis": "official_final_close", "value": f"{10000+399/10:.4f}",\n            "source_ref": "https://example.test/ndx-close", "terms_ref": "https://example.test/terms",\n            "usage_rights_confirmed": True,\n        }\n        self.license = {
             "schema_version": "core100-ndx-input-v1",
             "provider": "Nasdaq",
             "product_code": "NDAQ/GITH",
@@ -54,7 +54,7 @@ class Core100DataContractTests(unittest.TestCase):
 
     def test_local_400_session_manifest_has_hashes_not_prices(self):
         result = build_input_manifest(self.csv_bytes, self.calendar_bytes, self.license,
-                                       self.sessions[-1], "independent XNYS session calendar")
+                                       self.sessions[-1], "independent XNYS session calendar", self.secondary)
         self.assertEqual(result["row_count"], 400)
         self.assertEqual(result["symbol"], "NDX")
         self.assertEqual(result["environment"], "local")
@@ -66,24 +66,24 @@ class Core100DataContractTests(unittest.TestCase):
     def test_cloud_use_requires_explicit_rights(self):
         with self.assertRaisesRegex(ValueError, "Cloud use is not explicitly licensed"):
             build_input_manifest(self.csv_bytes, self.calendar_bytes, self.license,
-                                 self.sessions[-1], "independent XNYS session calendar", "cloud")
+                                 self.sessions[-1], "independent XNYS session calendar", self.secondary, "cloud")
 
     def test_missing_authorization_is_fail_closed(self):
         license_copy = dict(self.license)
         license_copy["official_final_close_confirmed"] = False
         with self.assertRaisesRegex(ValueError, "official final-close semantics"):
             build_input_manifest(self.csv_bytes, self.calendar_bytes, license_copy,
-                                 self.sessions[-1], "independent XNYS session calendar")
+                                 self.sessions[-1], "independent XNYS session calendar", self.secondary)
 
     def test_bad_symbol_or_incomplete_history_rejected(self):
         bad = self.csv_bytes.replace(b",NDX,", b",QQQ,", 1)
         with self.assertRaises(ValueError):
             build_input_manifest(bad, self.calendar_bytes, self.license,
-                                 self.sessions[-1], "independent XNYS session calendar")
+                                 self.sessions[-1], "independent XNYS session calendar", self.secondary)
         with self.assertRaisesRegex(ValueError, ">=400"):
             build_input_manifest(self.csv_bytes, "
 ".join(self.sessions[:-1]).encode(),
-                                 self.license, self.sessions[-1], "independent XNYS session calendar")
+                                 self.license, self.sessions[-1], "independent XNYS session calendar", self.secondary)
 
 
 if __name__ == "__main__":
