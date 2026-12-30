@@ -8,6 +8,8 @@ import json
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
+import exchange_calendars as xc
+
 
 SCHEMA = "core100-ndx-input-v1"
 REQUIRED_RIGHTS = ("internal_research", "local_storage", "derived_metrics",
@@ -77,6 +79,10 @@ def build_input_manifest(csv_bytes, calendar_bytes, license_manifest, asof,
         prices.append(price)
     if sessions != sorted(set(sessions)) or sessions[-1] != asof:
         raise ValueError("Calendar must be unique, ascending and end on asof")
+    calendar = xc.get_calendar("XNYS")
+    official_sessions = [str(item.date()) for item in calendar.sessions_in_range(sessions[0], sessions[-1])]
+    if sessions != official_sessions:
+        raise ValueError("Session list does not match the official XNYS exchange calendar")
     secondary = secondary_close_record or {}
     if not isinstance(secondary, dict):
         raise ValueError("Independent final-close evidence must be an object")
