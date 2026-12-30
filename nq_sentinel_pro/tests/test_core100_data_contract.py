@@ -41,7 +41,7 @@ class Core100DataContractTests(unittest.TestCase):
                 "internal_research": True,
                 "local_storage": True,
                 "derived_metrics": True,
-                "asset_allocation_research": True,
+                "asset_allocation_research": True,\n                "internal_module_sharing": True,
                 "cloud_processing": False,
                 "cloud_sharing": False,
             },
