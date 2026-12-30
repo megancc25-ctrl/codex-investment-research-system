@@ -103,6 +103,8 @@ def calculate(rows, sessions, asof):
         target = min(Decimal(26), max(Decimal(22), q80))
         if not dv.is_finite() or dv <= 0:
             return dict(date=asof, n_bars=len(c), dvol_formula_version="v72_plan_b_sqrt2",
+                        dvol20_date=asof, dvol_prev5_date=sessions[-6],
+                        q80_window_start=sessions[-Q80_N], q80_window_end=asof,
                         status="FREEZE_NEW_BUYS", buy_gate="BLOCK_INVALID_DVOL",
                         dvol20=None, dvol_prev5=_out(prev), dvol_q80=_out(q80),
                         q80_status=q80_status, target_pct=_out(target), k=None, cap=None,
@@ -123,6 +125,8 @@ def calculate(rows, sessions, asof):
         status = "RESEARCH_ONLY" if q80_valid else "RESEARCH_ONLY_Q80_DEGRADED"
         result = dict({f"MA{n}": _out(v) for n, v in ma.items()},
                       date=asof, n_bars=len(c), price=_out(p), peak_252=_out(peak),
+                      dvol20_date=asof, dvol_prev5_date=sessions[-6],
+                      q80_window_start=sessions[-Q80_N], q80_window_end=asof,
                       dd_252=_out(p/peak-1), bias=_out(bias),
                       dvol_formula_version="v72_plan_b_sqrt2",
                       dvol20=_out(dv), dvol20_exact=_out_exact(dv),
