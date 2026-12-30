@@ -1,4 +1,4 @@
-"""Offline NQ-Sentinel V7.2-Core100 Scheme B arithmetic. Python 3.11+, stdlib.
+"""Offline NQ-Sentinel V7.2-Core100 Scheme B arithmetic. Python 3.11+, exchange-calendars>=4.8,<5.
 python core100_recheck.py YYYY-MM-DD sessions.txt license.json "calendar source" secondary-close.json < authorized.csv
 UTF-8 CSV header exactly date,symbol,close. Ascending consecutive XNYS
 sessions, symbol NDX only, official unadjusted Nasdaq-100 price index closes.
