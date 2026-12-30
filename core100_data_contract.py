@@ -46,7 +46,7 @@ def validate_authorization(manifest, environment="local"):
 
 
 def build_input_manifest(csv_bytes, calendar_bytes, license_manifest, asof,
-                          calendar_source, environment="local"):
+                          calendar_source, secondary_close_record, environment="local"):
     validate_authorization(license_manifest, environment)
     date.fromisoformat(asof)
     if not isinstance(calendar_source, str) or not calendar_source.strip():
@@ -77,6 +77,24 @@ def build_input_manifest(csv_bytes, calendar_bytes, license_manifest, asof,
         prices.append(price)
     if sessions != sorted(set(sessions)) or sessions[-1] != asof:
         raise ValueError("Calendar must be unique, ascending and end on asof")
+    secondary = secondary_close_record or {}
+    for key in ("provider", "observed", "basis", "value", "source_ref", "terms_ref"):
+        if key not in secondary or secondary[key] in (None, ""):
+            raise ValueError("Missing independent final-close evidence: " + key)
+    if secondary["provider"] == license_manifest["provider"]:
+        raise ValueError("Final-close check must use an independent provider")
+    if secondary["observed"] != asof or secondary["basis"] != "official_final_close":
+        raise ValueError("Independent source must confirm the same-date official final close")
+    if secondary.get("usage_rights_confirmed") is not True:
+        raise ValueError("Independent source usage rights are not confirmed")
+    try:
+        secondary_value = Decimal(str(secondary["value"]))
+    except InvalidOperation as exc:
+        raise ValueError("Invalid independent final close") from exc
+    if not secondary_value.is_finite() or secondary_value <= 0:
+        raise ValueError("Invalid independent final close")
+    if prices[-1].quantize(Decimal("0.01")) != secondary_value.quantize(Decimal("0.01")):
+        raise ValueError("Independent final close does not match to 0.01")
     if date.fromisoformat(sessions[0]) < date.fromisoformat(license_manifest["history_start"]):
         raise ValueError("Historical data begins before the licensed coverage window")
     if date.fromisoformat(sessions[-1]) > date.fromisoformat(license_manifest["history_end"]):
@@ -89,8 +107,9 @@ def build_input_manifest(csv_bytes, calendar_bytes, license_manifest, asof,
     csv_hash = sha256(csv_bytes)
     calendar_hash = sha256(calendar_bytes)
     authorization_hash = sha256(json.dumps(license_manifest, sort_keys=True).encode("utf-8"))
+    secondary_hash = sha256(json.dumps(secondary, sort_keys=True).encode("utf-8"))
     identity = sha256((SCHEMA + "|" + asof + "|" + csv_hash + "|" + calendar_hash
-                       + "|" + authorization_hash + "|" + environment).encode("utf-8"))
+                       + "|" + authorization_hash + "|" + secondary_hash + "|" + environment).encode("utf-8"))
     return {
         "schema_version": SCHEMA,
         "input_id": identity,
@@ -106,6 +125,12 @@ def build_input_manifest(csv_bytes, calendar_bytes, license_manifest, asof,
         "csv_sha256": csv_hash,
         "calendar_sha256": calendar_hash,
         "authorization_sha256": authorization_hash,
+        "secondary_close_check": {
+            "provider": secondary["provider"], "observed": secondary["observed"],
+            "basis": secondary["basis"], "value": format(secondary_value, "f"),
+            "source_ref": secondary["source_ref"], "terms_ref": secondary["terms_ref"],
+            "matched_to_0_01": True,
+        },
         "environment": environment,
         "raw_data_embedded": False,
         "authorization_status": "EXPLICITLY_CONFIRMED",
@@ -120,6 +145,7 @@ def main():
     parser.add_argument("--license-manifest", required=True)
     parser.add_argument("--asof", required=True)
     parser.add_argument("--calendar-source", required=True)
+    parser.add_argument("--secondary-close-json", required=True)
     parser.add_argument("--environment", choices=("local", "cloud"), default="local")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
@@ -129,8 +155,10 @@ def main():
         calendar_bytes = f.read()
     with open(args.license_manifest, encoding="utf-8") as f:
         license_manifest = json.load(f)
+    with open(args.secondary_close_json, encoding="utf-8") as f:
+        secondary_close_record = json.load(f)
     result = build_input_manifest(csv_bytes, calendar_bytes, license_manifest, args.asof,
-                                  args.calendar_source, args.environment)
+                                  args.calendar_source, secondary_close_record, args.environment)
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
     print(json.dumps(result, ensure_ascii=False, indent=2))
