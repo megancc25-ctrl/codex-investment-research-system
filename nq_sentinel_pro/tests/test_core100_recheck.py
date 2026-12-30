@@ -23,15 +23,23 @@ class Core100SchemeBTests(unittest.TestCase):
         q80, status, valid, count = _regime_stats([Decimal(i) for i in range(1, 253)])
         self.assertEqual(q80, Decimal(201))
         self.assertEqual(status, "VALID_252")
-        self.assertTrue(valid)\n        self.assertEqual(count, 252)
+        self.assertTrue(valid)
+        self.assertEqual(count, 252)
 
     def test_missing_q80_is_degraded_and_blocks_buys(self):
         q80, status, valid, count = _regime_stats([Decimal(i) for i in range(1, 252)])
         self.assertEqual(q80, Decimal("25"))
         self.assertEqual(status, "DEGRADED_FALLBACK_25_BLOCK_BUYS")
-        self.assertFalse(valid)\n        self.assertEqual(count, 251)
+        self.assertFalse(valid)
+        self.assertEqual(count, 251)
 
-    def test_zero_is_a_valid_historical_observation_for_q80(self):\n        q80, status, valid, count = _regime_stats([Decimal(0)] + [Decimal(i) for i in range(1, 252)])\n        self.assertTrue(valid)\n        self.assertEqual(count, 252)\n        self.assertEqual(q80, Decimal(201))\n\n    def test_400_close_calculation_is_same_window_and_version(self):
+    def test_zero_is_a_valid_historical_observation_for_q80(self):
+        q80, status, valid, count = _regime_stats([Decimal(0)] + [Decimal(i) for i in range(1, 252)])
+        self.assertTrue(valid)
+        self.assertEqual(count, 252)
+        self.assertEqual(q80, Decimal(201))
+
+    def test_400_close_calculation_is_same_window_and_version(self):
         today = date.today()
         days = []
         d = today - timedelta(days=700)
