@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import socket
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -172,6 +173,8 @@ def _trade_days(start: str, end: str) -> list[str]:
 
 def run(output: Path, lookback_calendar_days: int = 30) -> dict[str, Any]:
     retrieved_at = datetime.now(timezone.utc).isoformat()
+    # Bound every SDK socket operation; a stalled upstream must not consume the full job timeout.
+    socket.setdefaulttimeout(20)
     login = bs.login()
     if getattr(login, "error_code", None) != "0":
         raise RuntimeError(
