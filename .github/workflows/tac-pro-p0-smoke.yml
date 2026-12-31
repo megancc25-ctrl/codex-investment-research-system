@@ -1,6 +1,12 @@
 name: TAC Pro P0 BaoStock smoke test
 
 on:
+  push:
+    branches:
+      - "tac-pro-data-foundation-p0"
+    paths:
+      - "tac_pro/**"
+      - ".github/workflows/tac-pro-p0-smoke.yml"
   pull_request:
     paths:
       - "tac_pro/**"
