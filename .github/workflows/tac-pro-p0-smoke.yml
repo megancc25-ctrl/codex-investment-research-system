@@ -1,0 +1,50 @@
+name: TAC Pro P0 BaoStock smoke test
+
+on:
+  push:
+    branches:
+      - "tac-pro-data-foundation-p0"
+    paths:
+      - "tac_pro/**"
+      - ".github/workflows/tac-pro-p0-smoke.yml"
+  pull_request:
+    paths:
+      - "tac_pro/**"
+      - ".github/workflows/tac-pro-p0-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tac-p0:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install baostock pytest
+
+      - name: Run deterministic unit tests
+        run: python -m pytest -q tac_pro/tests
+
+      - name: Run live BaoStock P0 data probe
+        run: python -m tac_pro.baostock_p0_smoke --output artifacts/tac_p0_smoke.json
+
+      - name: Upload raw P0 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tac-pro-p0-evidence-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
