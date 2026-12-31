@@ -7,11 +7,11 @@ on:
     paths:
       - "tac_pro/**"
       - ".github/workflows/tac-pro-p0-smoke.yml"
-  pull_request:
-    paths:
-      - "tac_pro/**"
-      - ".github/workflows/tac-pro-p0-smoke.yml"
   workflow_dispatch:
+
+concurrency:
+  group: tac-pro-p0-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -19,7 +19,7 @@ permissions:
 jobs:
   tac-p0:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@v4
